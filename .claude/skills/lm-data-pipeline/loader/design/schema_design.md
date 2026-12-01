@@ -61,9 +61,9 @@ run 폴더: `90_Output/<프로젝트>/{gl}_{category}_{run_date}/`
 - **gold_analytics.dashboard_mart** ← `tables/03_gold_analytics/dashboard_mart.csv` · 파티션 gl, run_date  
   `gl` string, `run_date` date, `category_key` string, `category_name` string, `tam_total_volume` bigint, `tam_index` double, `keyword_count` bigint, `growth_3m` double, `top_brand` string, `top_brand_sov_pct` double, `focus_brand` string, `focus_brand_sov_pct` double, `rival_brand` string, `rival_brand_sov_pct` double, `top_opportunity_keyword` string, `top_opportunity_score` double, `persona_primary` string, `primary_intent` string, `label_volume` string, `label_derived` string, `label_demography` string, `label_intent` string, `data_quality_flag` string, `ingested_at` timestamp, `_run_id` string, `_loaded_at` timestamp
 - **gold_analytics.journey_analysis** ← `tables/03_gold_analytics/journey_analysis.csv` · 파티션 gl, run_date  
-  `gl` string, `run_date` date, `category_key` string, `journey_id` string, `step_order` int, `keyword` string, `intent_stage` string, `volume_avg` bigint, `label_intent` string, `ingested_at` timestamp, `_run_id` string, `_loaded_at` timestamp
+  `gl` string, `run_date` date, `category_key` string, `journey_id` string, `step_order` int, `keyword` string, `intent_stage` string, `volume_avg` bigint, `volume_12m_avg` double, `label_intent` string, `ingested_at` timestamp, `_run_id` string, `_loaded_at` timestamp
 - **gold_analytics.opportunity_analysis** ← `tables/03_gold_analytics/opportunity_analysis.csv` · 파티션 gl, run_date  
-  `gl` string, `run_date` date, `category_key` string, `keyword` string, `opportunity_score` double, `volume_avg` bigint, `competition` string, `competition_index` bigint, `intent_primary` string, `growth_3m` double, `sov_gap` double, `label_volume` string, `label_derived` string, `ingested_at` timestamp, `_run_id` string, `_loaded_at` timestamp
+  `gl` string, `run_date` date, `category_key` string, `keyword` string, `opportunity_score` double, `volume_avg` bigint, `volume_12m_avg` double, `competition` string, `competition_index` bigint, `intent_primary` string, `growth_3m` double, `sov_gap` double, `label_volume` string, `label_derived` string, `ingested_at` timestamp, `_run_id` string, `_loaded_at` timestamp
 - **gold_analytics.persona_analysis** ← `tables/03_gold_analytics/persona_analysis.csv` · 파티션 gl, run_date  
   `gl` string, `run_date` date, `category_key` string, `persona_segment` string, `gender` string, `age_group` string, `intent_primary` string, `keyword_count` bigint, `volume_share_pct` double, `top_keywords` json, `label_demography` string, `label_intent` string, `ingested_at` timestamp, `_run_id` string, `_loaded_at` timestamp
 - **gold_analytics.sov_analysis** ← `tables/03_gold_analytics/sov_analysis.csv` · 파티션 gl, run_date  
@@ -166,4 +166,30 @@ run 폴더: `90_Output/<프로젝트>/{gl}_{category}_{run_date}/`
   `RUN_ID` string, `GL` string, `RUN_DATE` string, `REF_VERSION` string, `TOTAL_API_CREDITS` bigint, `LOADED_AT` timestamp, `PAYLOAD` json, `_run_id` string, `_loaded_at` timestamp
 - **META.SEED_DESIGN** ← `meta/SEED_DESIGN.csv`  
   `RUN_ID` string, `SOURCE_FILE` string, `LOADED_AT` timestamp, `PAYLOAD` json, `_run_id` string, `_loaded_at` timestamp
+
+## SERP·AI 개요 스냅샷 (`serp`)
+
+run 폴더: `90_Output/<프로젝트>/{gl}_{category}_{run_date}/`
+
+| 순서 | 층 | 이름 | 내용 | 테이블 |
+|---|---|---|---|---|
+| 1 | `serp_targets` | 수집 대상 | 적재된 run 의 키워드 마스터에서 고른 키워드 — 상위 N(검색량) 또는 f_ai_overview=1 | 1 |
+| 2 | `serp_bronze` | 원본 응답 | /serp 응답 1개 = 1행 · 무변형 payload + 스냅샷 시각(collected_at) | 1 |
+| 3 | `serp_silver` | 정제 | SERP 블록 · AI 개요 본문(화면 순서) · AI 개요 인용 출처 · 키워드별 요약 | 4 |
+| 4 | `serp_cost` | 비용 | 호출 1건 = 1행 크레딧 원장(견적 번호와 함께) | 1 |
+
+- **serp_targets.serp_targets** ← `targets/serp_targets.csv` · 파티션 gl  
+  `keyword` string, `gl` string, `rank` int, `volume_total` bigint, `f_ai_overview` bigint, `selection` string, `source_pipeline` string, `source_run` string, `_run_id` string, `_loaded_at` timestamp
+- **serp_bronze.serp_raw** ← `bronze/serp_raw.csv` · 파티션 gl  
+  `keyword` string, `gl` string, `device` string, `num` int, `request_at` timestamp, `collected_at` timestamp, `api_version` string, `result` string, `total_cost` bigint, `source_file` string, `source_file_hash` string, `payload` json, `_run_id` string, `_loaded_at` timestamp
+- **serp_silver.serp_blocks** ← `silver/serp_blocks.csv` · 파티션 gl  
+  `keyword` string, `gl` string, `device` string, `collected_at` timestamp, `sequence` int, `type` string, `position` int, `title` string, `url` string, `site_name` string, `snippet` string, `origin_url` string, `item_count` int, `block` json, `_run_id` string, `_loaded_at` timestamp
+- **serp_silver.aio_text** ← `silver/aio_text.csv` · 파티션 gl  
+  `keyword` string, `gl` string, `device` string, `collected_at` timestamp, `block_sequence` int, `text_order` int, `path` string, `depth` int, `kind` string, `snippet` string, `links` json, `_run_id` string, `_loaded_at` timestamp
+- **serp_silver.aio_references** ← `silver/aio_references.csv` · 파티션 gl  
+  `keyword` string, `gl` string, `device` string, `collected_at` timestamp, `block_sequence` int, `ref_order` int, `title` string, `url` string, `source` string, `origin_url` string, `snippet` string, `_run_id` string, `_loaded_at` timestamp
+- **serp_silver.serp_summary** ← `silver/serp_summary.csv` · 파티션 gl  
+  `keyword` string, `gl` string, `device` string, `request_at` timestamp, `collected_at` timestamp, `n_blocks` int, `n_organic` int, `has_aio` boolean, `n_aio_text` int, `n_aio_references` int, `block_types` json, `_run_id` string, `_loaded_at` timestamp
+- **serp_cost.api_call_log** ← `cost/api_call_log.csv`  
+  `call_no` int, `quote_id` string, `endpoint` string, `keyword` string, `gl` string, `request_at` timestamp, `collected_at` timestamp, `status` string, `input_cost` bigint, `output_cost` bigint, `total_cost` bigint, `used_credits_month` bigint, `error` string, `_run_id` string, `_loaded_at` timestamp
 

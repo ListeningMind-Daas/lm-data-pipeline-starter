@@ -21,9 +21,9 @@ gl:string, run_date:date, category_key:string, keyword:string, month:string, tot
 ### gold_analytics.persona_analysis ###
 gl:string, run_date:date, category_key:string, persona_segment:string, gender:string, age_group:string, intent_primary:string, keyword_count:bigint, volume_share_pct:double, top_keywords:array<string>, label_demography:string, label_intent:string, ingested_at:timestamp
 ### gold_analytics.journey_analysis ###
-gl:string, run_date:date, category_key:string, journey_id:string, step_order:int, keyword:string, intent_stage:string, volume_avg:bigint, label_intent:string, ingested_at:timestamp
+gl:string, run_date:date, category_key:string, journey_id:string, step_order:int, keyword:string, intent_stage:string, volume_avg:bigint, volume_12m_avg:double, label_intent:string, ingested_at:timestamp
 ### gold_analytics.opportunity_analysis ###
-gl:string, run_date:date, category_key:string, keyword:string, opportunity_score:double, volume_avg:bigint, competition:string, competition_index:bigint, intent_primary:string, growth_3m:double, sov_gap:double, label_volume:string, label_derived:string, ingested_at:timestamp
+gl:string, run_date:date, category_key:string, keyword:string, opportunity_score:double, volume_avg:bigint, volume_12m_avg:double, competition:string, competition_index:bigint, intent_primary:string, growth_3m:double, sov_gap:double, label_volume:string, label_derived:string, ingested_at:timestamp
 ### gold_analytics.dashboard_mart ###
 gl:string, run_date:date, category_key:string, category_name:string, tam_total_volume:bigint, tam_index:double, keyword_count:bigint, growth_3m:double, top_brand:string, top_brand_sov_pct:double, focus_brand:string, focus_brand_sov_pct:double, rival_brand:string, rival_brand_sov_pct:double, top_opportunity_keyword:string, top_opportunity_score:double, persona_primary:string, primary_intent:string, label_volume:string, label_derived:string, label_demography:string, label_intent:string, data_quality_flag:string, ingested_at:timestamp
 ### ref.brand_rules ###

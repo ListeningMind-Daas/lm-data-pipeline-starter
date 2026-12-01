@@ -150,7 +150,7 @@ class LMClient:
         return resp, led
 
     # ── intent_finder ────────────────────────────────────────
-    def intent_finder(self, seeds, volume_threshold=None, limit=None, sort="volume_avg",
+    def intent_finder(self, seeds, volume_threshold=None, limit=None, sort="volume_total",
                       order="desc", tag=None, phase="L1_candidate_expansion", purpose=""):
         seeds = [s.strip() for s in ([seeds] if isinstance(seeds, str) else seeds) if s.strip()]
         if not (1 <= len(seeds) <= config.INTENT_MAX_SEEDS):

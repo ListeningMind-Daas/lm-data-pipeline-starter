@@ -134,6 +134,20 @@ def _coerce(v, t):
 def now_utc():
     return datetime.now(timezone.utc).replace(tzinfo=None)
 
+def vol12m(df):
+    """키워드별 월평균(최근 12개월) = volume_total / 12 (pandas Series).
+
+    API 의 volume_avg 는 최근 3개월 평균이라 비수기 키워드를 작게 잡는다 — 합·점유·순위·가중·문턱은 이 값을 쓴다.
+    volume_total 이 비어 있는 행(옛 저장본)만 volume_avg 로 대신한다. volume_avg × 12 로 만들지 않는다.
+    """
+    idx = df.index
+    avg = (pd.to_numeric(df["volume_avg"], errors="coerce") if "volume_avg" in df.columns
+           else pd.Series(float("nan"), index=idx))
+    if "volume_total" not in df.columns:
+        return avg.astype(float)
+    tot = pd.to_numeric(df["volume_total"], errors="coerce") / 12.0
+    return tot.where(tot.notna(), avg).astype(float)
+
 def to_records(df_or_rows):
     """pandas DF / dict 리스트 → NaN 을 None 으로 정리한 dict 리스트."""
     rows = df_or_rows.to_dict("records") if isinstance(df_or_rows, pd.DataFrame) else list(df_or_rows)
@@ -543,10 +557,14 @@ class Engine:
 
     @staticmethod
     def _rule_version(rules):
+        """이 run 에 적용된 룰 중 가장 높은 버전 (v1 < v2 < v10 · 숫자 기준).
+        전에는 첫 행 버전만 찍어 v2·v3 행이 추가돼도 v1 로 남았다 (2026-09-29)."""
         if rules is None or "version" not in rules.columns:
             return "v0"
-        v = rules["version"].dropna()
-        return v.iloc[0] if len(v) else "v0"
+        vs = {str(x).strip() for x in rules["version"].dropna() if str(x).strip()}
+        if not vs:
+            return "v0"
+        return max(vs, key=lambda v: (tuple(int(n) for n in re.findall(r"\d+", v)), v))
 
     def _match_mask(self, kw, rule):
         """noise match_type(regex/contains/exact) 존중. brand/category 는 regex(rlike)."""
@@ -677,6 +695,9 @@ class Engine:
         km  = sv["keywords_master"]
         kmo = sv["keyword_monthly"]
         mem = sv["membership"]
+        # 합·점유·순위·가중의 검색량 = 월평균(최근 12개월) = volume_total / 12 (volume_avg 는 최근 3개월 평균)
+        # TAM total_volume · SoV sov_volume 도 이 값의 합이다(단위 건/월). journey·opportunity 는 volume_12m_avg 를 함께 적는다.
+        km = km.assign(volume_12m_avg=vol12m(km))
         # 집계 대상 = 노이즈 아님 · 같은 검색 중복 아님 — TAM·SoV·persona·opportunity 가 이 프레임만 센다
         signal = self._counted(km)
         variant = (km["is_variant"].fillna(False).astype(bool) if len(km) and "is_variant" in km.columns
@@ -694,7 +715,7 @@ class Engine:
             # (기존: brand 축 — SOV 와 중복이고 세그먼트 관점이 골드에서 소실되던 결함. 2026-07-29 수정)
             # growth_3m 집계는 median — 신생 키워드의 극단 trend(수천 배)로 mean 이 왜곡되는 것 방지
             g = (signal.groupby("category_lvl2", dropna=False)
-                 .agg(keyword_count=("keyword", "size"), total_volume=("volume_avg", "sum"),
+                 .agg(keyword_count=("keyword", "size"), total_volume=("volume_12m_avg", "sum"),
                       growth_3m=("growth_3m", "median")).reset_index()
                  if len(signal) else pd.DataFrame(columns=["category_lvl2", "keyword_count", "total_volume", "growth_3m"]))
             gt, mx = g["total_volume"].sum(), (g["total_volume"].max() if len(g) else None)
@@ -731,15 +752,15 @@ class Engine:
                 if standalone.any():
                     excl = signal[standalone]
                     self.log(f"  sov: 단독 기업명 쿼리 {len(excl)}건 SoV 제외 — "
-                             + ", ".join(f"{r['keyword']}({r['volume_avg']:,.0f}/월)"
-                                         for r in to_records(excl.nlargest(5, 'volume_avg'))))
+                             + ", ".join(f"{r['keyword']}({r['volume_12m_avg']:,.0f} 월평균(최근 12개월))"
+                                         for r in to_records(excl.nlargest(5, 'volume_12m_avg'))))
                     sov_signal = signal[~standalone]
             # Generic 분리 (2026-09-28): 브랜드 행의 sov_pct·rank 는 브랜드 검색량만 분모로 한다
-            # (listeningmind-universal jobs.md 잡4 · entity-dictionary.md §3 "Generic 행은 분리 표기").
+            # ("Generic 행은 분리 표기").
             # Generic 행은 rank=NULL 로 남기고 sov_pct 는 세그먼트 전체(브랜드+Generic) 대비 비중.
             def _sov_rows(df, seg_name):
                 gg = (df.groupby("brand", dropna=False)
-                      .agg(keyword_count=("keyword", "size"), total_volume=("volume_avg", "sum"))
+                      .agg(keyword_count=("keyword", "size"), total_volume=("volume_12m_avg", "sum"))
                       .reset_index().sort_values("total_volume", ascending=False).reset_index(drop=True))
                 is_gen = gg["brand"] == "Generic"
                 brand_t, seg_t = gg.loc[~is_gen, "total_volume"].sum(), gg["total_volume"].sum()
@@ -785,7 +806,7 @@ class Engine:
                 b = signal.copy()
                 z = lambda c: b[c].fillna(0) if c in b.columns else pd.Series(0.0, index=b.index)
                 has_demo = bool((z("gender_m_ratio") + z("gender_f_ratio")).gt(0).any())
-                gt_p = b["volume_avg"].sum()
+                gt_p = b["volume_12m_avg"].sum()
                 if has_demo:
                     b["gender"] = (z("gender_m_ratio") >= z("gender_f_ratio")).map({True: "M", False: "F"})
                     a20, a30, a40 = z("age_20_ratio"), z("age_30_ratio"), z("age_40_ratio")
@@ -802,11 +823,11 @@ class Engine:
                     gk = gk if isinstance(gk, tuple) else (gk,)
                     gd, ag, ip = (gk[0], gk[1], gk[2]) if has_demo else (None, None, gk[0])
                     seg = f"{gd}-{ag}-{ip}" if has_demo else f"ALL-{ip}"
-                    tops = grp.sort_values("volume_avg", ascending=False, na_position="last")["keyword"].head(5).tolist()
+                    tops = grp.sort_values("volume_12m_avg", ascending=False, na_position="last")["keyword"].head(5).tolist()
                     persona.append({**stamp,
                         "persona_segment": seg, "gender": gd, "age_group": ag,
                         "intent_primary": ip, "keyword_count": len(grp),
-                        "volume_share_pct": round(grp["volume_avg"].sum() / gt_p * 100, 2) if gt_p else None,
+                        "volume_share_pct": round(grp["volume_12m_avg"].sum() / gt_p * 100, 2) if gt_p else None,
                         "top_keywords": tops,
                         "label_demography": (grp["label_demography"].max() if has_demo else LABEL_GAP),
                         "label_intent": grp["label_intent"].max(), "ingested_at": now_utc()})
@@ -820,7 +841,7 @@ class Engine:
                 if rep_kid:
                     mem = mem.assign(keyword_id=mem["keyword_id"].map(lambda k: rep_kid.get(k, k)))
                     mem = mem.drop_duplicates(["community_id", "keyword_id"])
-                j = mem.merge(km[["keyword_id", "keyword", "volume_avg", "intent_primary", "label_intent"]]
+                j = mem.merge(km[["keyword_id", "keyword", "volume_avg", "volume_12m_avg", "intent_primary", "label_intent"]]
                               .rename(columns={"keyword": "_kw_km"}),
                               on="keyword_id", how="left")
                 j["_st"] = j["intent_primary"].astype("string").str.upper().map(
@@ -828,16 +849,17 @@ class Engine:
                 j["intent_stage"] = j["_st"].map(lambda v: v[0])
                 j["_ord"] = j["_st"].map(lambda v: v[1])
                 j["keyword"] = j["_kw_km"].fillna(j["keyword"])
-                j = j.sort_values(["community_id", "_ord", "volume_avg"],
+                j = j.sort_values(["community_id", "_ord", "volume_12m_avg"],
                                   ascending=[True, True, False], na_position="last")
                 j["step_order"] = j.groupby("community_id").cumcount() + 1
                 journey = [{**stamp, "journey_id": r["community_id"], "step_order": r["step_order"],
                             "keyword": r["keyword"], "intent_stage": r["intent_stage"],
-                            "volume_avg": r.get("volume_avg"), "label_intent": r.get("label_intent"),
+                            "volume_avg": r.get("volume_avg"), "volume_12m_avg": r.get("volume_12m_avg"),
+                            "label_intent": r.get("label_intent"),
                             "ingested_at": now_utc()} for r in to_records(j)]
             # path_finder 실경로 → journey_id = "path:{center}:{seq}" (스키마 무변경 병합)
             kmap = {r["keyword_id"]: r for r in to_records(
-                km[["keyword_id", "volume_avg", "intent_primary", "label_intent"]])} if len(km) else {}
+                km[["keyword_id", "volume_avg", "volume_12m_avg", "intent_primary", "label_intent"]])} if len(km) else {}
             n_paths = 0
             for r in self.tables.read_records("bronze_raw.path_finder_raw"):
                 obj = json.loads(r["payload"])
@@ -853,6 +875,7 @@ class Engine:
                         journey.append({**stamp, "journey_id": f"path:{center}:{i:03d}",
                                         "step_order": step, "keyword": kw, "intent_stage": st,
                                         "volume_avg": (m or {}).get("volume_avg"),
+                                        "volume_12m_avg": (m or {}).get("volume_12m_avg"),
                                         "label_intent": (m["label_intent"] if m else LABEL_GAP),
                                         "ingested_at": now_utc()})
             if n_paths:
@@ -864,10 +887,11 @@ class Engine:
             # 편성표·채널 등 비구매 Informational 쿼리가 볼륨×저경쟁만으로 상위를 독식하던 결함 보정.
             INTENT_W = {"T": 1.0, "C": 0.9, "I": 0.5, "N": 0.3}
             opp = []
-            s = signal[signal["volume_avg"].notna()].copy() if len(signal) else signal
+            # 검색량 항 = log(월평균(최근 12개월)) — 최근 3개월 평균(volume_avg)이면 비수기 키워드가 밀린다
+            s = signal[signal["volume_12m_avg"].notna()].copy() if len(signal) else signal
             if len(s):
                 # 성장 항은 [-1, 3] 캡 — 신생 키워드의 극단 trend(예: 33,100)가 정규화를 붕괴시키는 것 방지
-                raw = s.apply(lambda r: (math.log(max(r["volume_avg"], 1))
+                raw = s.apply(lambda r: (math.log(max(r["volume_12m_avg"], 1))
                                          * (1 - (r["competition_index"] if pd.notna(r["competition_index"]) else 50) / 100.0)
                                          * (1 + min(max((r["growth_3m"] if pd.notna(r.get("growth_3m")) else 0), -1.0), 3.0))
                                          * INTENT_W.get(str(r.get("intent_primary") or "").upper(), 0.5)), axis=1)
@@ -875,7 +899,8 @@ class Engine:
                 for (_, r), rs in zip(s.iterrows(), raw):
                     opp.append({**stamp, "keyword": r["keyword"],
                         "opportunity_score": round((rs - lo) / (hi - lo) * 100, 1) if hi != lo else None,
-                        "volume_avg": r["volume_avg"], "competition": r.get("competition"),
+                        "volume_avg": r["volume_avg"], "volume_12m_avg": r["volume_12m_avg"],
+                        "competition": r.get("competition"),
                         "competition_index": r.get("competition_index"),
                         "intent_primary": r.get("intent_primary"), "growth_3m": r.get("growth_3m"),
                         "sov_gap": round(100 - (top_sov or 0), 2),
@@ -1150,9 +1175,10 @@ class Engine:
             noise_rows = int(km["is_noise"].fillna(False).astype(bool).sum())
             nonnoise   = km[~km["is_noise"].fillna(False).astype(bool)]
             sig        = self._counted(km)          # Gold 집계와 같은 기준(중복 제외)
-            vol_nonnoise = nonnoise["volume_avg"].sum() or 0
-            vol_signal = sig["volume_avg"].sum() or 0
-            vol_generic = sig.loc[sig["brand"] == "Generic", "volume_avg"].sum() or 0
+            # 볼륨 비중은 월평균(최근 12개월) 기준 — Gold 집계와 같은 검색량
+            vol_nonnoise = vol12m(nonnoise).sum() or 0
+            vol_signal = vol12m(sig).sum() or 0
+            vol_generic = vol12m(sig.loc[sig["brand"] == "Generic"]).sum() or 0
             noise_pct = round(noise_rows / max(km_rows, 1) * 100, 1)
             gen_pct   = round(vol_generic / max(vol_signal, 1) * 100, 1)
             add("category_tagged", null_cat == 0, null_cat, "0")
@@ -1162,7 +1188,7 @@ class Engine:
                 detail="노이즈 과다 — 룰북 점검 권장" if noise_pct > self.qc_noise_pct_max else "")
             # 볼륨 기준 노이즈 비율 — 키워드수 기준(noise_pct)이 볼륨 오염을 과소평가하는 것 탐지
             # (실측 사례: 키워드수 27% vs 볼륨 ~93% — 시청·스트리밍 쿼리의 대용량 편중)
-            vol_total = km["volume_avg"].sum() or 0
+            vol_total = vol12m(km).sum() or 0
             noise_vol_pct = round((vol_total - vol_nonnoise) / max(vol_total, 1) * 100, 1)
             add("noise_volume_pct", noise_vol_pct <= 50.0, f"{noise_vol_pct}%", "<= 50%",
                 severity="WARN",
@@ -1200,10 +1226,11 @@ class Engine:
         # 분모는 L4(인접)·L5(수리) 시드 계열 제외: seed_keywords L4/L5 키워드를 포함하는 키워드 제외 (휴리스틱)
         # label=추정 행은 쓰지 않는다 — --seeds 만 쓴 run 은 L1·L2 밖 유니버스 전체가 추정 L5 라 분모가 비워진다 (2026-09-29)
         mem = sv.get("membership")
-        if km is not None and len(km) and km["volume_avg"].notna().any():
+        if km is not None and len(km) and vol12m(km).notna().any():
             # 분모·분자 모두 노이즈·중복 제외 — Gold 집계(is_noise=false · is_variant=false)와 동일 기준
             base = self._counted(km)
-            base = base[base["volume_avg"].notna()]
+            base = base.assign(volume_12m_avg=vol12m(base))
+            base = base[base["volume_12m_avg"].notna()]
             seed_l45 = [r for r in self.tables.read_records("seed_design.seed_keywords")
                         if r.get("layer") in ("L4", "L5") and r.get("gl") == self.gl
                         and r.get("market") == self.cat and r.get("keyword")]
@@ -1214,12 +1241,12 @@ class Engine:
             if l45:
                 pat = "|".join(re.escape(k) for k in l45)
                 base = base[~base["keyword"].str.contains(pat, regex=True, na=False)]
-            denom = base["volume_avg"].sum()
+            denom = base["volume_12m_avg"].sum()
             mem_ids = set(mem["keyword_id"]) if mem is not None and len(mem) else set()
             # 중복 행만 클러스터에 속해도 그 검색(대표)은 덮인 것으로 본다
             ck = km["canonical_keyword"] if "canonical_keyword" in km.columns else km["keyword"]
             mem_canon = set(ck[km["keyword_id"].isin(mem_ids)])
-            covered = base[base["keyword"].isin(mem_canon)]["volume_avg"].sum()
+            covered = base[base["keyword"].isin(mem_canon)]["volume_12m_avg"].sum()
             ccov = round(covered / denom * 100, 1) if denom else 0.0
             add("cluster_coverage_volume_pct", ccov >= self.qc_cluster_coverage_pct_min,
                 f"{ccov}%", f">= {self.qc_cluster_coverage_pct_min}%", severity="WARN",
@@ -1329,7 +1356,7 @@ class Engine:
             "top_opportunity_score": first(opp1, "opportunity_score"),
             "persona_primary": first(per1, "persona_segment"),
             "primary_intent": first(per1, "intent_primary"),
-            # volume 레이블은 silver 집계 시 반영(플레이스홀더) — ddl_dashboard_share.sql 동일
+            # volume 레이블은 silver 집계 시 반영(플레이스홀더)
             "label_volume": "ㅤ",
             "label_derived": first(tam, "label_derived"),
             "label_demography": first(per1, "label_demography"),

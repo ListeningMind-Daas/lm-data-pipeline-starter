@@ -6,6 +6,7 @@
   - KEYWORDS_TAGGED    (SOURCE, CANONICAL, KEYWORD, DIM_BODY, DIM_OCCASION, DIM_MODIFIER, DIM_GENDER, DIM_SEASON)
   - KEYWORDS_EXPANDED  (CANONICAL_KEYWORD, TYPE, DIMENSION, VOLUME_TOTAL, VOLUME_AVG, VOLUME_TREND_WAVG, NV_SHARE, VARIANTS)
   - BRAND_MASTER       (BRAND, SEGMENT, VOL_AVG, VOL_TOTAL, TREND)
+                       VOL_AVG = 최근 3개월 평균의 합 · VOL_TOTAL = 12개월 합 (점유·순위는 08 이 VOL_TOTAL / 12 로 계산)
 
 입력:
   - silver/KEYWORDS_MASTER.csv (35-col, v2 최종)
@@ -248,7 +249,8 @@ for brand, g in brand_agg.items():
         "VOL_TOTAL": g["vt"],
         "TREND": round(g["tr_w"] / vt, 4),
     })
-brand_rows.sort(key=lambda x: -x["VOL_AVG"])
+# 순서 = 12개월 합(VOL_TOTAL) — VOL_AVG 는 최근 3개월 평균 합이라 비수기 브랜드를 뒤로 민다
+brand_rows.sort(key=lambda x: -x["VOL_TOTAL"])
 
 with open(SILVER / "BRAND_MASTER.csv", "w", newline="", encoding="utf-8-sig") as f:
     w = csv.DictWriter(f, fieldnames=["BRAND", "SEGMENT", "VOL_AVG", "VOL_TOTAL", "TREND"])

@@ -1649,6 +1649,10 @@
        "type": "bigint"
       },
       {
+       "name": "volume_12m_avg",
+       "type": "double"
+      },
+      {
        "name": "label_intent",
        "type": "string"
       },
@@ -1700,6 +1704,10 @@
       {
        "name": "volume_avg",
        "type": "bigint"
+      },
+      {
+       "name": "volume_12m_avg",
+       "type": "double"
       },
       {
        "name": "competition",
@@ -4358,6 +4366,500 @@
       {
        "name": "PAYLOAD",
        "type": "json"
+      },
+      {
+       "name": "_run_id",
+       "type": "string",
+       "comment": "적재 run 식별자 — 재적재 시 이 값으로 지우고 싣는다"
+      },
+      {
+       "name": "_loaded_at",
+       "type": "timestamp",
+       "comment": "적재 시각(UTC)"
+      }
+     ]
+    }
+   ]
+  },
+  "serp": {
+   "name": "SERP·AI 개요 스냅샷",
+   "run_folder": "{gl}_{category}_{run_date}",
+   "layers": [
+    {
+     "key": "serp_targets",
+     "dir": "targets",
+     "name": "수집 대상",
+     "what": "적재된 run 의 키워드 마스터에서 고른 키워드 — 상위 N(검색량) 또는 f_ai_overview=1",
+     "order": 1
+    },
+    {
+     "key": "serp_bronze",
+     "dir": "bronze",
+     "name": "원본 응답",
+     "what": "/serp 응답 1개 = 1행 · 무변형 payload + 스냅샷 시각(collected_at)",
+     "order": 2
+    },
+    {
+     "key": "serp_silver",
+     "dir": "silver",
+     "name": "정제",
+     "what": "SERP 블록 · AI 개요 본문(화면 순서) · AI 개요 인용 출처 · 키워드별 요약",
+     "order": 3
+    },
+    {
+     "key": "serp_cost",
+     "dir": "cost",
+     "name": "비용",
+     "what": "호출 1건 = 1행 크레딧 원장(견적 번호와 함께)",
+     "order": 4
+    }
+   ],
+   "tables": [
+    {
+     "layer": "serp_targets",
+     "name": "serp_targets",
+     "source": "targets/serp_targets.csv",
+     "partition": [
+      "gl"
+     ],
+     "columns": [
+      {
+       "name": "keyword",
+       "type": "string"
+      },
+      {
+       "name": "gl",
+       "type": "string"
+      },
+      {
+       "name": "rank",
+       "type": "int"
+      },
+      {
+       "name": "volume_total",
+       "type": "bigint"
+      },
+      {
+       "name": "f_ai_overview",
+       "type": "bigint"
+      },
+      {
+       "name": "selection",
+       "type": "string"
+      },
+      {
+       "name": "source_pipeline",
+       "type": "string"
+      },
+      {
+       "name": "source_run",
+       "type": "string"
+      },
+      {
+       "name": "_run_id",
+       "type": "string",
+       "comment": "적재 run 식별자 — 재적재 시 이 값으로 지우고 싣는다"
+      },
+      {
+       "name": "_loaded_at",
+       "type": "timestamp",
+       "comment": "적재 시각(UTC)"
+      }
+     ]
+    },
+    {
+     "layer": "serp_bronze",
+     "name": "serp_raw",
+     "source": "bronze/serp_raw.csv",
+     "partition": [
+      "gl"
+     ],
+     "columns": [
+      {
+       "name": "keyword",
+       "type": "string"
+      },
+      {
+       "name": "gl",
+       "type": "string"
+      },
+      {
+       "name": "device",
+       "type": "string"
+      },
+      {
+       "name": "num",
+       "type": "int"
+      },
+      {
+       "name": "request_at",
+       "type": "timestamp"
+      },
+      {
+       "name": "collected_at",
+       "type": "timestamp"
+      },
+      {
+       "name": "api_version",
+       "type": "string"
+      },
+      {
+       "name": "result",
+       "type": "string"
+      },
+      {
+       "name": "total_cost",
+       "type": "bigint"
+      },
+      {
+       "name": "source_file",
+       "type": "string"
+      },
+      {
+       "name": "source_file_hash",
+       "type": "string"
+      },
+      {
+       "name": "payload",
+       "type": "json"
+      },
+      {
+       "name": "_run_id",
+       "type": "string",
+       "comment": "적재 run 식별자 — 재적재 시 이 값으로 지우고 싣는다"
+      },
+      {
+       "name": "_loaded_at",
+       "type": "timestamp",
+       "comment": "적재 시각(UTC)"
+      }
+     ]
+    },
+    {
+     "layer": "serp_silver",
+     "name": "serp_blocks",
+     "source": "silver/serp_blocks.csv",
+     "partition": [
+      "gl"
+     ],
+     "columns": [
+      {
+       "name": "keyword",
+       "type": "string"
+      },
+      {
+       "name": "gl",
+       "type": "string"
+      },
+      {
+       "name": "device",
+       "type": "string"
+      },
+      {
+       "name": "collected_at",
+       "type": "timestamp"
+      },
+      {
+       "name": "sequence",
+       "type": "int"
+      },
+      {
+       "name": "type",
+       "type": "string"
+      },
+      {
+       "name": "position",
+       "type": "int"
+      },
+      {
+       "name": "title",
+       "type": "string"
+      },
+      {
+       "name": "url",
+       "type": "string"
+      },
+      {
+       "name": "site_name",
+       "type": "string"
+      },
+      {
+       "name": "snippet",
+       "type": "string"
+      },
+      {
+       "name": "origin_url",
+       "type": "string"
+      },
+      {
+       "name": "item_count",
+       "type": "int"
+      },
+      {
+       "name": "block",
+       "type": "json"
+      },
+      {
+       "name": "_run_id",
+       "type": "string",
+       "comment": "적재 run 식별자 — 재적재 시 이 값으로 지우고 싣는다"
+      },
+      {
+       "name": "_loaded_at",
+       "type": "timestamp",
+       "comment": "적재 시각(UTC)"
+      }
+     ]
+    },
+    {
+     "layer": "serp_silver",
+     "name": "aio_text",
+     "source": "silver/aio_text.csv",
+     "partition": [
+      "gl"
+     ],
+     "columns": [
+      {
+       "name": "keyword",
+       "type": "string"
+      },
+      {
+       "name": "gl",
+       "type": "string"
+      },
+      {
+       "name": "device",
+       "type": "string"
+      },
+      {
+       "name": "collected_at",
+       "type": "timestamp"
+      },
+      {
+       "name": "block_sequence",
+       "type": "int"
+      },
+      {
+       "name": "text_order",
+       "type": "int"
+      },
+      {
+       "name": "path",
+       "type": "string"
+      },
+      {
+       "name": "depth",
+       "type": "int"
+      },
+      {
+       "name": "kind",
+       "type": "string"
+      },
+      {
+       "name": "snippet",
+       "type": "string"
+      },
+      {
+       "name": "links",
+       "type": "json"
+      },
+      {
+       "name": "_run_id",
+       "type": "string",
+       "comment": "적재 run 식별자 — 재적재 시 이 값으로 지우고 싣는다"
+      },
+      {
+       "name": "_loaded_at",
+       "type": "timestamp",
+       "comment": "적재 시각(UTC)"
+      }
+     ]
+    },
+    {
+     "layer": "serp_silver",
+     "name": "aio_references",
+     "source": "silver/aio_references.csv",
+     "partition": [
+      "gl"
+     ],
+     "columns": [
+      {
+       "name": "keyword",
+       "type": "string"
+      },
+      {
+       "name": "gl",
+       "type": "string"
+      },
+      {
+       "name": "device",
+       "type": "string"
+      },
+      {
+       "name": "collected_at",
+       "type": "timestamp"
+      },
+      {
+       "name": "block_sequence",
+       "type": "int"
+      },
+      {
+       "name": "ref_order",
+       "type": "int"
+      },
+      {
+       "name": "title",
+       "type": "string"
+      },
+      {
+       "name": "url",
+       "type": "string"
+      },
+      {
+       "name": "source",
+       "type": "string"
+      },
+      {
+       "name": "origin_url",
+       "type": "string"
+      },
+      {
+       "name": "snippet",
+       "type": "string"
+      },
+      {
+       "name": "_run_id",
+       "type": "string",
+       "comment": "적재 run 식별자 — 재적재 시 이 값으로 지우고 싣는다"
+      },
+      {
+       "name": "_loaded_at",
+       "type": "timestamp",
+       "comment": "적재 시각(UTC)"
+      }
+     ]
+    },
+    {
+     "layer": "serp_silver",
+     "name": "serp_summary",
+     "source": "silver/serp_summary.csv",
+     "partition": [
+      "gl"
+     ],
+     "columns": [
+      {
+       "name": "keyword",
+       "type": "string"
+      },
+      {
+       "name": "gl",
+       "type": "string"
+      },
+      {
+       "name": "device",
+       "type": "string"
+      },
+      {
+       "name": "request_at",
+       "type": "timestamp"
+      },
+      {
+       "name": "collected_at",
+       "type": "timestamp"
+      },
+      {
+       "name": "n_blocks",
+       "type": "int"
+      },
+      {
+       "name": "n_organic",
+       "type": "int"
+      },
+      {
+       "name": "has_aio",
+       "type": "boolean"
+      },
+      {
+       "name": "n_aio_text",
+       "type": "int"
+      },
+      {
+       "name": "n_aio_references",
+       "type": "int"
+      },
+      {
+       "name": "block_types",
+       "type": "json"
+      },
+      {
+       "name": "_run_id",
+       "type": "string",
+       "comment": "적재 run 식별자 — 재적재 시 이 값으로 지우고 싣는다"
+      },
+      {
+       "name": "_loaded_at",
+       "type": "timestamp",
+       "comment": "적재 시각(UTC)"
+      }
+     ]
+    },
+    {
+     "layer": "serp_cost",
+     "name": "api_call_log",
+     "source": "cost/api_call_log.csv",
+     "partition": [],
+     "columns": [
+      {
+       "name": "call_no",
+       "type": "int"
+      },
+      {
+       "name": "quote_id",
+       "type": "string"
+      },
+      {
+       "name": "endpoint",
+       "type": "string"
+      },
+      {
+       "name": "keyword",
+       "type": "string"
+      },
+      {
+       "name": "gl",
+       "type": "string"
+      },
+      {
+       "name": "request_at",
+       "type": "timestamp"
+      },
+      {
+       "name": "collected_at",
+       "type": "timestamp"
+      },
+      {
+       "name": "status",
+       "type": "string"
+      },
+      {
+       "name": "input_cost",
+       "type": "bigint"
+      },
+      {
+       "name": "output_cost",
+       "type": "bigint"
+      },
+      {
+       "name": "total_cost",
+       "type": "bigint"
+      },
+      {
+       "name": "used_credits_month",
+       "type": "bigint"
+      },
+      {
+       "name": "error",
+       "type": "string"
       },
       {
        "name": "_run_id",

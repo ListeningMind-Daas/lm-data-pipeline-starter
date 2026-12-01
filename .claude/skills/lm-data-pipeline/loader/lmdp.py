@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
 """lmdp — 데이터 적재 파이프라인 프로젝트 도구. 프로젝트마다 지정한 저장소에 설계안(schema_design.json) 순서대로 싣는다.
 
-  init    <프로젝트> --pipeline mi|trend --gl kr --category <품목> --target local|databricks|snowflake|bigquery [...]
+  init    <프로젝트> --pipeline mi|trend|serp --gl kr --category <품목> --target local|databricks|snowflake|bigquery [...]
+          (serp 는 --source-run <적재된 MI·트렌드 run 폴더> 로 키워드 마스터를 받는다)
   rulebook <프로젝트>                      트렌드 새 품목 룰북 4종을 템플릿으로 만든다
   check   <프로젝트> [--connect]          설정·룰북·환경변수 점검 (--connect: 대상에 접속만 해 본다)
   ddl     <프로젝트> [--out 파일]          대상 저장소용 DDL — 층 순서대로 (연결 없음)
   run     <프로젝트> --run-date YYYY-MM[-DD] [--phases …] [-- 엔진 인자]   수집·로컬 적재 엔진 실행 (크레딧 사용)
+          serp: --phases plan(기본 · 대상·견적 0크레딧) | collect(-- --approve <견적 번호>) | build(0크레딧)
   plan    <프로젝트> --run <run 폴더>      적재 계획 — 층·테이블·원본 행 수·누락 (연결 없음)
   load    <프로젝트> --run <run 폴더> [--layers a,b] [--dry-run]   층 순서대로 스키마·테이블 생성 → 적재. 실패한 층에서 멈춘다
   verify  <프로젝트> --run <run 폴더>      대상의 행 수를 원본 파일과 대조
-  selftest                                 합성 데이터로 두 파이프라인 × 로컬 적재·재적재·검증 + 4개 대상 DDL (0크레딧 · 네트워크 없음)
+  selftest                                 합성 데이터로 세 파이프라인 × 로컬 적재·재적재·검증 + 4개 대상 DDL (0크레딧 · 네트워크 없음)
 
 프로젝트 설정: 10_Projects/<프로젝트>/project.toml · run 산출: 90_Output/<프로젝트>/<run 폴더>/ · 적재 기록: 그 아래 _load/
 비밀값(API 키·토큰·비밀번호)은 설정 파일에 쓰지 않는다 — API 키는 00_Context/.lm-api-key, 저장소 인증은 환경변수.
@@ -104,7 +106,7 @@ def load_project(ws: Path, name: str) -> dict:
     cfg = toml_load(p.read_text(encoding="utf-8"))
     pl = cfg.get("project", {}).get("pipeline")
     if pl not in DESIGN["pipelines"]:
-        raise SystemExit(f"project.pipeline 은 mi 또는 trend: {pl!r}")
+        raise SystemExit(f"project.pipeline 은 {' · '.join(DESIGN['pipelines'])} 중 하나: {pl!r}")
     cfg["_name"], cfg["_ws"] = name, ws
     return cfg
 
@@ -195,6 +197,13 @@ TREND_RULEBOOKS = {"frame.json": "frame/{c}_kr_frame.json", "dimensions.json": "
 
 def rulebook_problems(cfg) -> list[str]:
     pj, out = cfg["project"], []
+    if pj["pipeline"] == "serp":
+        src = source_run(cfg)
+        if not src:
+            out.append("project.source_run 이 없다 — 키워드 마스터를 받을 적재된 run 폴더(MI·트렌드)를 적는다")
+        elif not src.is_dir():
+            out.append(f"원본 run 폴더가 없다: {src}")
+        return out
     if pj["pipeline"] == "trend":
         ref = engine_dir("trend") / "ref"
         for rel in TREND_RULEBOOKS.values():
@@ -211,6 +220,15 @@ def rulebook_problems(cfg) -> list[str]:
         if (pj["gl"], pj["category"]) not in keys and ("*", pj["category"]) not in keys:
             out.append(f"품목 룰북에 {pj['gl']}·{pj['category']} 행이 없다 — ref/category_rules/category_rules.csv 에 추가(품질 점검이 막는다 · ref/README.md)")
     return out
+
+
+def source_run(cfg) -> Path | None:
+    """serp 의 입력 run — 상대 경로면 워크스페이스 기준."""
+    v = cfg["project"].get("source_run")
+    if not v:
+        return None
+    p = Path(v)
+    return p if p.is_absolute() else cfg["_ws"] / p
 
 
 # ── 명령 ────────────────────────────────────────────────────────────────
@@ -248,7 +266,8 @@ def cmd_init(a):
     sinks.make({**target, "path": target.get("path", "x")})      # 필수값 점검
     cfg = {"project": {"name": a.name, "pipeline": a.pipeline, "gl": a.gl, "category": a.category,
                        "category_name": getattr(a, "category_name", None),
-                       "focus_brand": a.focus_brand, "rival_brand": a.rival_brand},
+                       "focus_brand": a.focus_brand, "rival_brand": a.rival_brand,
+                       "source_run": getattr(a, "source_run", None)},
            "target": target, "load": {"layers": []}}
     d.mkdir(parents=True, exist_ok=True)
     p.write_text("# lmdp 프로젝트 설정 — 비밀값은 여기에 쓰지 않는다(환경변수)\n" + toml_dump(cfg), encoding="utf-8")
@@ -311,7 +330,18 @@ def cmd_run(a, extra):
         if pj.get(k):
             envv[e] = pj[k]
     out_dir(cfg).mkdir(parents=True, exist_ok=True)
-    if pj["pipeline"] == "mi":
+    if pj["pipeline"] == "serp":                # 견적(plan) → 승인 번호로 수집(collect) → silver(build)
+        base = cfg["_ws"] / "00_Context" / ".lm-api-base"
+        if not envv.get("LM_API_BASE") and base.exists():
+            envv["LM_API_BASE"] = base.read_text(encoding="utf-8").strip()
+        run = out_dir(cfg) / f"{pj['gl']}_{pj['category']}_{a.run_date}"
+        ph = (a.phases or "plan").strip()
+        if ph not in ("plan", "collect", "build"):
+            raise SystemExit("serp --phases 는 plan | collect | build")
+        argv = [sys.executable, str(engine_dir("serp") / "scripts" / "serp_pipeline.py"), ph, "--out", str(run)]
+        if ph == "plan":
+            argv += ["--source", str(source_run(cfg)), "--gl", pj["gl"]]
+    elif pj["pipeline"] == "mi":
         argv = [sys.executable, str(engine_dir("mi") / "scripts" / "run_pipeline.py"), "--gl", pj["gl"],
                 "--category", pj["category"], "--run-date", a.run_date]
         if a.phases:
@@ -331,7 +361,7 @@ def cmd_run(a, extra):
             argv += ["--stage", ph.zfill(2)]
     argv += extra
     print("실행:", " ".join(x if " " not in x else json.dumps(x, ensure_ascii=False) for x in argv[1:]))
-    print(f"run 폴더: {out_dir(cfg)}/{pj['gl']}_{pj['category']}_{a.run_date}")
+    print(f"run 폴더: {out_dir(cfg)}/{pj['gl']}_{pj['category']}_{a.run_date}", flush=True)     # 엔진 출력보다 먼저 나오게
     return subprocess.call(argv, env=envv)
 
 
@@ -457,10 +487,11 @@ def cmd_selftest(a):
     with tempfile.TemporaryDirectory() as tmp:
         ws = Path(tmp)
         (ws / "10_Projects").mkdir()
-        for pl, cat in (("mi", "vacuum-cleaner"), ("trend", "trend_fashion")):
+        for pl, cat in (("mi", "vacuum-cleaner"), ("trend", "trend_fashion"), ("serp", "vacuum-cleaner")):
             name = f"selftest-{pl}"
             ns = argparse.Namespace(workspace=str(ws), name=name, pipeline=pl, gl="kr", category=cat, target="local",
-                                    path=None, format="csv", focus_brand=None, rival_brand=None, force=True)
+                                    path=None, format="csv", focus_brand=None, rival_brand=None, force=True,
+                                    source_run="90_Output/selftest-mi/kr_vacuum-cleaner_2026-07" if pl == "serp" else None)
             cmd_init(ns)
             run = f"kr_{cat}_2026-07"
             _synth(ws / "90_Output" / name / run, pl)
@@ -503,6 +534,7 @@ def main(argv=None):
     p.add_argument("--category-name", help="품목 표시 이름(예 로봇청소기) — 대시보드 마트 category_name")
     p.add_argument("--focus-brand")
     p.add_argument("--rival-brand")
+    p.add_argument("--source-run", help="serp: 키워드 마스터를 받을 적재된 run 폴더(MI·트렌드 · 워크스페이스 기준 상대 경로 가능)")
     p.add_argument("--force", action="store_true")
     for c in ("check", "ddl", "plan", "load", "verify", "rulebook"):
         q = sub.add_parser(c)
@@ -519,7 +551,8 @@ def main(argv=None):
     r = sub.add_parser("run")
     r.add_argument("name")
     r.add_argument("--run-date", required=True)
-    r.add_argument("--phases", help="MI: seed,collect,load(쉼표) · 트렌드: collect(기본 · 01~04 수집 → 05~08) | build(05~08 · 0크레딧) | 05-08 | 06")
+    r.add_argument("--phases", help="MI: seed,collect,load(쉼표) · 트렌드: collect(기본 · 01~04 수집 → 05~08) | build(05~08 · 0크레딧) | 05-08 | 06"
+                                    " · serp: plan(기본 · 0크레딧) | collect(-- --approve <견적 번호>) | build")
     sub.add_parser("selftest")
     a = ap.parse_args(argv)
     try:

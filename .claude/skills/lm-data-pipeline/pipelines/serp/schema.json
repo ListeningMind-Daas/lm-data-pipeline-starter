@@ -1,0 +1,38 @@
+{
+ "_why": "SERP·AI 개요(AIO) 수집 파이프라인의 스키마.",
+ "name": "SERP·AI 개요 스냅샷",
+ "run_folder": "{gl}_{category}_{run_date}",
+ "layers": [
+  {"key": "serp_targets", "dir": "targets", "name": "수집 대상", "what": "적재된 run 의 키워드 마스터에서 고른 키워드 — 상위 N(검색량) 또는 f_ai_overview=1"},
+  {"key": "serp_bronze", "dir": "bronze", "name": "원본 응답", "what": "/serp 응답 1개 = 1행 · 무변형 payload + 스냅샷 시각(collected_at)"},
+  {"key": "serp_silver", "dir": "silver", "name": "정제", "what": "SERP 블록 · AI 개요 본문(화면 순서) · AI 개요 인용 출처 · 키워드별 요약"},
+  {"key": "serp_cost", "dir": "cost", "name": "비용", "what": "호출 1건 = 1행 크레딧 원장(견적 번호와 함께)"}
+ ],
+ "tables": [
+  {"layer": "serp_targets", "name": "serp_targets", "source": "targets/serp_targets.csv", "partition": ["gl"], "columns": [
+   ["keyword", "string"], ["gl", "string"], ["rank", "int"], ["volume_total", "bigint"], ["f_ai_overview", "bigint"],
+   ["selection", "string"], ["source_pipeline", "string"], ["source_run", "string"]]},
+  {"layer": "serp_bronze", "name": "serp_raw", "source": "bronze/serp_raw.csv", "partition": ["gl"], "columns": [
+   ["keyword", "string"], ["gl", "string"], ["device", "string"], ["num", "int"], ["request_at", "timestamp"],
+   ["collected_at", "timestamp"], ["api_version", "string"], ["result", "string"], ["total_cost", "bigint"],
+   ["source_file", "string"], ["source_file_hash", "string"], ["payload", "json"]]},
+  {"layer": "serp_silver", "name": "serp_blocks", "source": "silver/serp_blocks.csv", "partition": ["gl"], "columns": [
+   ["keyword", "string"], ["gl", "string"], ["device", "string"], ["collected_at", "timestamp"], ["sequence", "int"],
+   ["type", "string"], ["position", "int"], ["title", "string"], ["url", "string"], ["site_name", "string"],
+   ["snippet", "string"], ["origin_url", "string"], ["item_count", "int"], ["block", "json"]]},
+  {"layer": "serp_silver", "name": "aio_text", "source": "silver/aio_text.csv", "partition": ["gl"], "columns": [
+   ["keyword", "string"], ["gl", "string"], ["device", "string"], ["collected_at", "timestamp"], ["block_sequence", "int"],
+   ["text_order", "int"], ["path", "string"], ["depth", "int"], ["kind", "string"], ["snippet", "string"], ["links", "json"]]},
+  {"layer": "serp_silver", "name": "aio_references", "source": "silver/aio_references.csv", "partition": ["gl"], "columns": [
+   ["keyword", "string"], ["gl", "string"], ["device", "string"], ["collected_at", "timestamp"], ["block_sequence", "int"],
+   ["ref_order", "int"], ["title", "string"], ["url", "string"], ["source", "string"], ["origin_url", "string"], ["snippet", "string"]]},
+  {"layer": "serp_silver", "name": "serp_summary", "source": "silver/serp_summary.csv", "partition": ["gl"], "columns": [
+   ["keyword", "string"], ["gl", "string"], ["device", "string"], ["request_at", "timestamp"], ["collected_at", "timestamp"],
+   ["n_blocks", "int"], ["n_organic", "int"], ["has_aio", "boolean"], ["n_aio_text", "int"], ["n_aio_references", "int"],
+   ["block_types", "json"]]},
+  {"layer": "serp_cost", "name": "api_call_log", "source": "cost/api_call_log.csv", "partition": [], "columns": [
+   ["call_no", "int"], ["quote_id", "string"], ["endpoint", "string"], ["keyword", "string"], ["gl", "string"],
+   ["request_at", "timestamp"], ["collected_at", "timestamp"], ["status", "string"], ["input_cost", "bigint"],
+   ["output_cost", "bigint"], ["total_cost", "bigint"], ["used_credits_month", "bigint"], ["error", "string"]]}
+ ]
+}

@@ -5,10 +5,13 @@ v2 L2 게이트 판정 — bronze/raw 의 L2 keyword_info(ads_metrics) 응답을
 속도 게이팅 룰(ref/frame·ref/panels 계승)을 적용하고 L3 승격 배치를 생성한다.
 
 게이트 (frame json gating_policy):
-  STABLE      vol_avg >= 300
-  EMERGING    vol_avg >= 50 AND |volume_trend| >= 0.3
-  BREAKOUT    volume_trend >= 0.5 AND vol_avg >= 100
+  STABLE      vol12m >= 300
+  EMERGING    vol12m >= 50 AND |volume_trend| >= 0.3
+  BREAKOUT    volume_trend >= 0.5 AND vol12m >= 100
   BELOW_FLOOR 그 외 (패널 제외, 후보 지위 유지 — 데이터는 보존)
+
+  vol12m = 월평균(최근 12개월) = volume_total / 12. ads_metrics.volume_avg 는 최근 3개월 평균이라
+  비수기 키워드(겨울 품목을 여름에 수집 등)가 문턱 아래로 떨어진다. volume_total 이 없을 때만 volume_avg 로 대신한다.
 
 출력:
   frame_design/l2_gate_results.csv   키워드별 게이트 판정 전수
@@ -26,6 +29,11 @@ OUT = os.path.join(RUN, "frame_design", "l3_batches")
 os.makedirs(OUT, exist_ok=True)
 
 def norm(k): return re.sub(r"\s+", "", k)
+
+def vol12m(a):
+    """ads_metrics 의 월평균(최근 12개월) = volume_total / 12 — volume_total 이 없으면 volume_avg(최근 3개월 평균)."""
+    vt = a.get("volume_total")
+    return vt / 12.0 if vt is not None else float(a.get("volume_avg") or 0)
 
 # ── L2 수집 (API Key) — 후보 keyword_info(ads_metrics) ───────
 # python3 03_gate_l2.py --collect   (l1_candidates.csv → keyword_info ads_metrics)
@@ -56,13 +64,14 @@ for f in l2_files:
         if not kw: continue
         nk = norm(kw)
         prev = rows.get(nk)
-        if prev is None or (a.get("volume_avg") or 0) > (prev["volume_avg"] or 0):
+        if prev is None or vol12m(a) > prev["_v12"]:
             rows[nk] = {"keyword": kw, "volume_avg": a.get("volume_avg") or 0,
-                        "volume_total": a.get("volume_total") or 0,
-                        "volume_trend": a.get("volume_trend") or 0.0}
+                        "volume_total": a.get("volume_total"),   # 없으면 빈 칸 — 08 이 volume_avg 로 대신한다
+                        "volume_trend": a.get("volume_trend") or 0.0,
+                        "_v12": vol12m(a)}
 
 def gate(r):
-    va, tr = r["volume_avg"], r["volume_trend"]
+    va, tr = r["_v12"], r["volume_trend"]   # va = 월평균(최근 12개월)
     if tr >= 0.5 and va >= 100: return "BREAKOUT"
     if va >= 300: return "STABLE"
     if va >= 50 and abs(tr) >= 0.3: return "EMERGING"
@@ -71,9 +80,10 @@ def gate(r):
 for r in rows.values():
     r["gate"] = gate(r)
 
-out = sorted(rows.values(), key=lambda r: -r["volume_total"])
+out = sorted(rows.values(), key=lambda r: -r["_v12"])
 with open(os.path.join(RUN, "frame_design", "l2_gate_results.csv"), "w", newline="", encoding="utf-8-sig") as fp:
-    w = csv.DictWriter(fp, fieldnames=["keyword","volume_avg","volume_total","volume_trend","gate"])
+    w = csv.DictWriter(fp, fieldnames=["keyword","volume_avg","volume_total","volume_trend","gate"],
+                       extrasaction="ignore")
     w.writeheader(); w.writerows(out)
 
 promoted = [r["keyword"] for r in out if r["gate"] != "BELOW_FLOOR"]

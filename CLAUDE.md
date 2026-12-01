@@ -89,7 +89,8 @@ ListeningMind DaaS 검색 데이터 **적재 파이프라인 워크스페이스*
 ```
 ① 적재 프로젝트 만들기·저장소 연결·DDL·적재·검증 발화 → lm-data-pipeline
 ② "○○ 품목 데이터 모아줘" (수집) → lm-data-pipeline — 크레딧 견적 고지·승인 후 실행
-③ 모호할 때(파이프라인 mi·trend, 저장소, 시장이 불분명) → AskUserQuestion 으로 확인 (즉시 실행 금지)
+③ SERP·AI 개요 수집 발화 → lm-data-pipeline serp — 원본 run 확인 · plan 견적 고지·승인 후 collect
+④ 모호할 때(파이프라인 mi·trend·serp, 저장소, 시장이 불분명) → AskUserQuestion 으로 확인 (즉시 실행 금지)
 ```
 
 ---
@@ -102,7 +103,7 @@ lm-data-pipeline-starter/
 ├── .claude/skills/lm-data-pipeline/
 │   ├── SKILL.md · references/collect-guide.md
 │   ├── loader/          lmdp.py · design/schema_design.json(.md) · sinks/(local·databricks·snowflake·bigquery)
-│   └── pipelines/       mi/(시장 데이터 엔진 · ref 룰북) · trend/(트렌드 엔진 · ref 룰북 · _templates)
+│   └── pipelines/       mi/(시장 데이터 엔진 · ref 룰북) · trend/(트렌드 엔진 · ref 룰북 · _templates) · serp/(SERP·AI 개요 엔진)
 ├── 00_Context/          about-me.md · .lm-api-key (온보딩 때 생성)
 ├── 10_Projects/<프로젝트>/project.toml
 ├── 90_Output/<프로젝트>/<run>/   원본 응답 · 로컬 테이블 · 비용 원장 · _load/ 적재 기록

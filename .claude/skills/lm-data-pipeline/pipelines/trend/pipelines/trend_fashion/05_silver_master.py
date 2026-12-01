@@ -16,6 +16,7 @@ import csv, json, gzip, os, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import config
 import monthly
+import demography
 
 RAW = config.BRONZE / "raw"
 SILVER = config.SILVER
@@ -100,15 +101,8 @@ for file_idx, f in enumerate(l3_files):
                 "cpc": ads.get("cpc", 0.0),
                 "low_bid_micros": ads.get("low_bid_micros", 0),
                 "high_bid_micros": ads.get("high_bid_micros", 0),
-                "gender_m_ratio": demo.get("m_m_gender_ratio", 0.0),
-                "gender_f_ratio": demo.get("m_f_gender_ratio", 0.0),
-                "age_0_ratio": demo.get("a0_ratio", 0.0),
-                "age_13_ratio": demo.get("a13_ratio", 0.0),
-                "age_20_ratio": demo.get("a20_ratio", 0.0),
-                "age_25_ratio": demo.get("a25_ratio", 0.0),
-                "age_30_ratio": demo.get("a30_ratio", 0.0),
-                "age_40_ratio": demo.get("a40_ratio", 0.0),
-                "age_50_ratio": demo.get("a50_ratio", 0.0),
+                # 성·연령 비율(%) — demography.py (m_m_/m_f_ 는 0/1 표시값이라 읽지 않는다)
+                **demography.silver_demography(demo),
                 "collected_date": COLLECTED
             }
 
@@ -176,6 +170,11 @@ monthly_rows, mstats = monthly.extract_monthly(RAW, segment_of)
 print(f"✓ 추출 완료: {len(master_data)}개 KEYWORD_MASTER, {len(features_data)}개 FEATURES, {len(monthly_rows)}개 MONTHLY")
 print(f"  MONTHLY: 중복 월 {mstats['duplicate_months']:,}행 제거 · 값 불일치 {mstats['conflicts']} · "
       f"nv_code 월 {mstats['nv_code_months']:,} (null) · 지표 없는 파일 {mstats['no_payload_files']}")
+
+# 성 비율이 0/1 표시값뿐이면 쓰지 않고 멈춘다 (2026-09-30 결함 재발 방지)
+_problem = demography.gender_scale_problem(master_data.values())
+if _problem:
+    sys.exit(f"✗ {_problem}")
 
 # Step 3: CSV 저장
 print("\n[3/4] CSV 파일 저장...")

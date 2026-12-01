@@ -32,6 +32,16 @@ def inum(v):
     except: return 0
 def winsor(v):
     t = fnum(v); return 3.0 if t > 3 else (-1.0 if t < -1 else t)
+def vol12m(r, total="volume_total", avg="volume_avg"):
+    """행의 월평균(최근 12개월) = volume_total / 12.
+
+    volume_avg(ads_metrics)는 최근 3개월 평균이라 비수기 키워드를 작게 잡는다 — 합·점유·순위·가중·문턱은 이 값을 쓴다.
+    volume_total 칸이 없거나 비어 있을 때(옛 저장본)만 volume_avg 로 대신한다.
+    """
+    vt = r.get(total)
+    if vt not in (None, ""):
+        return fnum(vt) / 12.0
+    return float(inum(r.get(avg)))
 def wcsv(path, cols, rows):
     with open(path, "w", newline="", encoding="utf-8-sig") as f:
         w = csv.DictWriter(f, fieldnames=cols); w.writeheader()
@@ -91,7 +101,7 @@ wcsv(BRONZE / "RAW_API_RESPONSES.csv",
 print("\n[GOLD]")
 
 # KEYWORD_SCORECARD — canonical 롤업 (WAVG 지표)
-sc = defaultdict(lambda: {"seg": "", "variants": [], "vt": 0, "va": 0, "trw": 0.0,
+sc = defaultdict(lambda: {"seg": "", "variants": [], "vt": 0, "va": 0, "v12": 0.0, "trw": 0.0,
                           "nvt": 0, "ciw": 0.0, "cpcw": 0.0,
                           "i": 0, "n": 0, "c": 0, "t": 0,
                           "gmw": 0.0, "gfw": 0.0, "age": defaultdict(float)})
@@ -104,7 +114,7 @@ for r in master:
     g = sc[canon]
     g["seg"] = g["seg"] or seg
     g["variants"].append(r["keyword"])
-    g["vt"] += vt; g["va"] += inum(r.get("volume_avg"))
+    g["vt"] += vt; g["va"] += inum(r.get("volume_avg")); g["v12"] += vol12m(r)
     g["trw"] += winsor(r.get("volume_trend")) * vt
     g["nvt"] += inum(r.get("nv_volume_total"))
     g["ciw"] += inum(r.get("competition_index")) * vt
@@ -121,6 +131,7 @@ for canon, g in sc.items():
     di = max([("I", g["i"]), ("N", g["n"]), ("C", g["c"]), ("T", g["t"])], key=lambda x: x[1])[0]
     ks_rows.append({"CANONICAL_KEYWORD": canon, "SEGMENT": g["seg"], "VARIANT_COUNT": len(g["variants"]),
                     "VARIANTS": "|".join(g["variants"][:30]), "VOLUME_TOTAL": g["vt"], "VOLUME_AVG": g["va"],
+                    "VOLUME_12M_AVG": round(g["v12"], 1),
                     "VOLUME_TREND_WAVG": round(g["trw"] / vt, 4), "NV_SHARE": round(g["nvt"] / vt, 4),
                     "COMPETITION_INDEX_WAVG": round(g["ciw"] / vt, 2), "CPC_WAVG": round(g["cpcw"] / vt, 4),
                     "DOMINANT_INTENT": di, "TOP_AGE_BUCKET": top_age,
@@ -128,7 +139,7 @@ for canon, g in sc.items():
 ks_rows.sort(key=lambda x: -x["VOLUME_TOTAL"])
 wcsv(GOLD / "KEYWORD_SCORECARD.csv",
      ["CANONICAL_KEYWORD", "SEGMENT", "VARIANT_COUNT", "VARIANTS", "VOLUME_TOTAL", "VOLUME_AVG",
-      "VOLUME_TREND_WAVG", "NV_SHARE", "COMPETITION_INDEX_WAVG", "CPC_WAVG", "DOMINANT_INTENT",
+      "VOLUME_12M_AVG", "VOLUME_TREND_WAVG", "NV_SHARE", "COMPETITION_INDEX_WAVG", "CPC_WAVG", "DOMINANT_INTENT",
       "TOP_AGE_BUCKET", "GENDER_M_RATIO_WAVG", "GENDER_F_RATIO_WAVG"], ks_rows)
 
 # TREND_RANKING — canonical momentum 순위 (상위 300)
@@ -152,15 +163,16 @@ for k in ks_rows:
     kw0 = k["VARIANTS"].split("|")[0]
     gate = gate_map.get(kw0, ("", ""))[0] or ""
     va = k["VOLUME_AVG"]; trd = k["VOLUME_TREND_WAVG"]
-    breakout = 1 if (trd >= 0.5 and va >= 100) else 0
+    v12 = k["VOLUME_12M_AVG"]                       # 문턱은 월평균(최근 12개월) — 최근 3개월 평균이 아니다
+    breakout = 1 if (trd >= 0.5 and v12 >= 100) else 0
     mom = round(trd * math.log10(max(k["VOLUME_TOTAL"], 10)), 3)
     cc = "ACCELERATING" if trd >= 0.3 else ("FADING" if trd <= -0.05 else "STABLE")
     tm.append({"CANONICAL_KEYWORD": k["CANONICAL_KEYWORD"], "SEGMENT": k["SEGMENT"],
-               "VOLUME_AVG": va, "VOLUME_TOTAL": k["VOLUME_TOTAL"], "VOLUME_TREND": trd,
+               "VOLUME_AVG": va, "VOLUME_12M_AVG": v12, "VOLUME_TOTAL": k["VOLUME_TOTAL"], "VOLUME_TREND": trd,
                "MOMENTUM_SCORE": mom, "INCLUSION_STATUS": gate, "BREAKOUT_FLAG": breakout, "CHANGE_CLASS": cc})
 tm.sort(key=lambda x: -x["MOMENTUM_SCORE"])
 wcsv(GOLD / "TREND_MONITOR.csv",
-     ["CANONICAL_KEYWORD", "SEGMENT", "VOLUME_AVG", "VOLUME_TOTAL", "VOLUME_TREND", "MOMENTUM_SCORE",
+     ["CANONICAL_KEYWORD", "SEGMENT", "VOLUME_AVG", "VOLUME_12M_AVG", "VOLUME_TOTAL", "VOLUME_TREND", "MOMENTUM_SCORE",
       "INCLUSION_STATUS", "BREAKOUT_FLAG", "CHANGE_CLASS"], tm)
 
 # MONTHLY_TREND — 세그먼트×월 집계. Silver 의 빈 값(null — nv_code 만 있는 달 등, monthly.py)은
@@ -208,37 +220,41 @@ wcsv(GOLD / "DIMENSION_CROSSTAB.csv",
      ["CANONICAL", "N_KEYWORDS", "MALE", "FEMALE", "SUMMER", "WINTER"], dc_rows)
 
 # GOLD_TAG_MOMENTUM — 차원값별 모멘텀
-vol_by_kw = {r["keyword"]: (inum(r.get("volume_avg")), winsor(r.get("volume_trend"))) for r in master}
-gtm = defaultdict(lambda: {"n": 0, "vsum": 0, "trw": 0.0})
+# 추세 가중·모멘텀 크기 항 = 월평균(최근 12개월). VOL_AVG_SUM 은 최근 3개월 평균 합(원값 보존)
+vol_by_kw = {r["keyword"]: (inum(r.get("volume_avg")), vol12m(r), winsor(r.get("volume_trend"))) for r in master}
+gtm = defaultdict(lambda: {"n": 0, "vsum": 0, "v12": 0.0, "trw": 0.0})
 for r in tagged:
     kw = r.get("KEYWORD")
-    va, tr_ = vol_by_kw.get(kw, (0, 0.0))
+    va, v12, tr_ = vol_by_kw.get(kw, (0, 0.0, 0.0))
     for axis, col in [("BODY_TYPE", "DIM_BODY"), ("OCCASION_TPO", "DIM_OCCASION"),
                       ("STYLE_MODIFIER", "DIM_MODIFIER"), ("GENDER", "DIM_GENDER"), ("SEASON", "DIM_SEASON")]:
         val = r.get(col)
         if val:
-            g = gtm[(axis, val)]; g["n"] += 1; g["vsum"] += va; g["trw"] += tr_ * va
+            g = gtm[(axis, val)]; g["n"] += 1; g["vsum"] += va; g["v12"] += v12; g["trw"] += tr_ * v12
 gtm_rows = []
 for (axis, val), g in gtm.items():
-    vs = g["vsum"] or 1
+    vs = g["v12"] or 1
     tw = round(g["trw"] / vs, 4)
     gtm_rows.append({"CANONICAL": val, "AXIS": axis, "DIM_VALUE": val, "N_KEYWORDS": g["n"],
-                     "VOL_AVG_SUM": g["vsum"], "TREND_WAVG": tw, "MOMENTUM": round(tw * math.log10(max(g["vsum"], 10)), 3)})
+                     "VOL_AVG_SUM": g["vsum"], "VOL_12M_AVG_SUM": round(g["v12"], 1), "TREND_WAVG": tw,
+                     "MOMENTUM": round(tw * math.log10(max(g["v12"], 10)), 3)})
 gtm_rows.sort(key=lambda x: -x["MOMENTUM"])
 wcsv(GOLD / "GOLD_TAG_MOMENTUM.csv",
-     ["CANONICAL", "AXIS", "DIM_VALUE", "N_KEYWORDS", "VOL_AVG_SUM", "TREND_WAVG", "MOMENTUM"], gtm_rows)
+     ["CANONICAL", "AXIS", "DIM_VALUE", "N_KEYWORDS", "VOL_AVG_SUM", "VOL_12M_AVG_SUM", "TREND_WAVG", "MOMENTUM"], gtm_rows)
 
 # BRAND_SOV — 플랫폼 제외 SOV
-bsorted = sorted([b for b in brands if b["SEGMENT"] != "PLATFORM"], key=lambda x: -inum(x["VOL_AVG"]))
-tot = sum(inum(b["VOL_AVG"]) for b in bsorted) or 1
+# 점유·순위·누적 80% 컷 = 월평균(최근 12개월) = VOL_TOTAL / 12 (BRAND_MASTER 에 VOL_TOTAL 이 없으면 VOL_AVG)
+bv12 = lambda b: vol12m(b, total="VOL_TOTAL", avg="VOL_AVG")
+bsorted = sorted([b for b in brands if b["SEGMENT"] != "PLATFORM"], key=lambda x: -bv12(x))
+tot = sum(bv12(b) for b in bsorted) or 1
 cum = 0.0; bsov = []
 for i, b in enumerate(bsorted, 1):
-    sov = inum(b["VOL_AVG"]) / tot; prev = cum; cum += sov
+    sov = bv12(b) / tot; prev = cum; cum += sov
     bsov.append({"RANK": i, "BRAND": b["BRAND"], "SEGMENT": b["SEGMENT"], "VOL_AVG": inum(b["VOL_AVG"]),
-                 "SOV": round(sov, 4), "CUM_SOV": round(cum, 4),
+                 "VOL_12M_AVG": round(bv12(b), 1), "SOV": round(sov, 4), "CUM_SOV": round(cum, 4),
                  "COVERED_80": (cum <= 0.80 or prev < 0.80), "RISING": fnum(b["TREND"]) >= 0.20, "TREND": fnum(b["TREND"])})
 wcsv(GOLD / "BRAND_SOV.csv",
-     ["RANK", "BRAND", "SEGMENT", "VOL_AVG", "SOV", "CUM_SOV", "COVERED_80", "RISING", "TREND"], bsov)
+     ["RANK", "BRAND", "SEGMENT", "VOL_AVG", "VOL_12M_AVG", "SOV", "CUM_SOV", "COVERED_80", "RISING", "TREND"], bsov)
 
 # BRAND_MONITOR — 델타 없음(최초 런) → NEW/STABLE
 bm_rows = [{"BRAND": b["BRAND"], "SEGMENT": b["SEGMENT"], "RANK": b["RANK"], "SOV": b["SOV"],
@@ -269,16 +285,19 @@ for fn, (axis, group, disp) in frame.items():
     r = master_norm.get(fn)
     if r:
         va, vt, trd = inum(r.get("volume_avg")), inum(r.get("volume_total")), winsor(r.get("volume_trend"))
+        v12 = vol12m(r)
         status = "COVERED"
     else:
-        va = vt = 0; trd = 0.0; status = "GAP"
-    tier = "HEAD" if va >= 100000 else ("MID" if va >= 10000 else "TAIL")
-    cga.append({"KEYWORD": disp, "STATUS": status, "VOL_AVG": va, "VOL_TOTAL": vt, "TREND": trd,
+        va = vt = 0; v12 = 0.0; trd = 0.0; status = "GAP"
+    # 규모 층은 월평균(최근 12개월) 기준 — 최근 3개월 평균이면 겨울 품목이 여름 수집에서 TAIL 로 떨어진다
+    tier = "HEAD" if v12 >= 100000 else ("MID" if v12 >= 10000 else "TAIL")
+    cga.append({"KEYWORD": disp, "STATUS": status, "VOL_AVG": va, "VOL_12M_AVG": round(v12, 1),
+                "VOL_TOTAL": vt, "TREND": trd,
                 "TIER": tier, "SEASONAL_WINTER": 1 if any(s in disp for s in ["겨울", "패딩", "코트", "니트"]) else 0,
                 "TREND_LINK": axis})
-cga.sort(key=lambda x: -x["VOL_AVG"])
+cga.sort(key=lambda x: -x["VOL_12M_AVG"])
 wcsv(GOLD / "COVERAGE_GAP_AUDIT.csv",
-     ["KEYWORD", "STATUS", "VOL_AVG", "VOL_TOTAL", "TREND", "TIER", "SEASONAL_WINTER", "TREND_LINK"], cga)
+     ["KEYWORD", "STATUS", "VOL_AVG", "VOL_12M_AVG", "VOL_TOTAL", "TREND", "TIER", "SEASONAL_WINTER", "TREND_LINK"], cga)
 
 # DISCOVERY_CANDIDATES_V2 — l1 후보 (seed → keyword)
 dcv = []
@@ -296,25 +315,28 @@ l2p = RUN / "frame_design" / "l2_gate_results.csv"
 if l2p.exists():
     for r in csv.DictReader(open(l2p, encoding="utf-8-sig")):
         va, trd = inum(r.get("volume_avg")), fnum(r.get("volume_trend"))
+        v12 = vol12m(r)                              # 03 게이트와 같은 기준(월평균(최근 12개월))
         gate = r.get("gate", "")
         dg.append({"KEYWORD": r.get("keyword", ""), "SEED": r.get("seed", ""), "VOLUME_AVG": va,
+                   "VOLUME_12M_AVG": round(v12, 1),
                    "VOLUME_TREND": trd, "INCLUSION_STATUS": gate,
-                   "BREAKOUT": 1 if (trd >= 0.5 and va >= 100) else 0,
+                   "BREAKOUT": 1 if (trd >= 0.5 and v12 >= 100) else 0,
                    "PROMOTE": 1 if gate in ("STABLE", "EMERGING", "BREAKOUT") else 0})
 wcsv(GOLD / "DISCOVERY_GATED.csv",
-     ["KEYWORD", "SEED", "VOLUME_AVG", "VOLUME_TREND", "INCLUSION_STATUS", "BREAKOUT", "PROMOTE"], dg)
+     ["KEYWORD", "SEED", "VOLUME_AVG", "VOLUME_12M_AVG", "VOLUME_TREND", "INCLUSION_STATUS", "BREAKOUT", "PROMOTE"], dg)
 
 # NEW_TREND_CANDIDATES — 프레임 밖 breakout
 ntc = []
 for r in master:
     axis, _, _ = match_frame(r["keyword"])
     va, trd = inum(r.get("volume_avg")), winsor(r.get("volume_trend"))
-    if axis is None and trd >= 0.5 and va >= 5000:
-        ntc.append({"CONCEPT": r["keyword"], "IN_PANEL": False, "VOL_AVG": va, "TREND": trd,
-                    "VERDICT": "PROMOTE" if va >= 20000 else "WATCH", "RECOVERS_GAP": False})
-ntc.sort(key=lambda x: -x["VOL_AVG"]); ntc = ntc[:200]
+    v12 = vol12m(r)                                  # 문턱 5,000·20,000 과 정렬은 월평균(최근 12개월)
+    if axis is None and trd >= 0.5 and v12 >= 5000:
+        ntc.append({"CONCEPT": r["keyword"], "IN_PANEL": False, "VOL_AVG": va, "VOL_12M_AVG": round(v12, 1),
+                    "TREND": trd, "VERDICT": "PROMOTE" if v12 >= 20000 else "WATCH", "RECOVERS_GAP": False})
+ntc.sort(key=lambda x: -x["VOL_12M_AVG"]); ntc = ntc[:200]
 wcsv(GOLD / "NEW_TREND_CANDIDATES.csv",
-     ["CONCEPT", "IN_PANEL", "VOL_AVG", "TREND", "VERDICT", "RECOVERS_GAP"], ntc)
+     ["CONCEPT", "IN_PANEL", "VOL_AVG", "VOL_12M_AVG", "TREND", "VERDICT", "RECOVERS_GAP"], ntc)
 
 # UNKNOWN_UNKNOWNS — 카테고리 택소노미 밖에서 발굴된 차원 개념 (ref/dimensions)
 DIMJSON = json.load(open(config.DIMENSIONS_JSON, encoding="utf-8"))["dimensions"]

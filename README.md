@@ -1,10 +1,11 @@
-# lm-data-pipeline 스타터 v1.0.2
+# lm-data-pipeline 스타터 v1.1.0
 
 ListeningMind DaaS 검색 데이터를 **수집 → 정제 → 분석 테이블**로 만들어, 프로젝트마다 지정한 저장소에 싣는 **데이터 적재 파이프라인**입니다.
 
-- **두 파이프라인**
+- **세 파이프라인**
   - 시장 데이터(MI): 품목 시드 → 연관 키워드 확장 → 검색량·의도·클러스터·검색 경로 수집 → 9층 36테이블
   - 트렌드 유니버스: 프레임 → L1~L3 단계 수집 → 노이즈 정제 → 6층 29테이블
+  - SERP·AI 개요: 적재된 run 의 키워드 → 검색결과 화면 블록·AI 개요 본문·인용 출처 → 4층 7테이블
 - **네 가지 적재 대상**: 로컬 파일(CSV·Parquet) · Databricks(Unity Catalog) · Snowflake · BigQuery
 - **한 가지 적재 순서**: 스키마 설계안(`schema_design.json`)의 층 순서대로 싣습니다. 한 층이 실패하면 거기서 멈춥니다.
 
@@ -46,6 +47,15 @@ lmdp load vac --run <run 폴더>
 lmdp verify vac --run <run 폴더>                                 # 대상 행 수 = 원본 행 수
 ```
 
+SERP·AI 개요는 MI·트렌드 run 을 먼저 만든 뒤 따로 수집합니다.
+
+```bash
+lmdp init vac-serp --pipeline serp --gl kr --category vacuum-cleaner --target local --source-run 90_Output/vac/<MI·트렌드 run 폴더>
+lmdp run vac-serp --run-date 2026-10 --phases plan -- --top 50        # 대상·견적 (크레딧 0)
+lmdp run vac-serp --run-date 2026-10 --phases collect -- --approve <견적 번호>   # 수집 (크레딧)
+lmdp run vac-serp --run-date 2026-10 --phases build                   # 정제 (크레딧 0)
+```
+
 명령별 인자와 절차는 [`SKILL.md`](.claude/skills/lm-data-pipeline/SKILL.md)가 정본입니다.
 
 ## 흐름
@@ -80,12 +90,14 @@ lmdp verify vac --run <run 폴더>                                 # 대상 행 
 ## API 와 크레딧
 
 - 엔드포인트 기본값: `https://listeningmind-data-api.ascentlab.io` (`LM-API-KEY` 헤더 인증 · 명세 v1.0.15 기준)
-- 두 엔진은 서로 다른 환경변수로 기본 주소를 바꿉니다: 시장 데이터 엔진은 `LM_BASE_URL`, 트렌드 엔진은 `LM_API_BASE`
-- 쓰는 API: `keyword_info` · `intent_finder` · `cluster_finder` · `path_finder`
+- 기본 주소를 바꾸는 환경변수: 시장 데이터 엔진은 `LM_BASE_URL`, 트렌드 엔진은 `LM_API_BASE`, SERP 엔진은 둘 다 읽습니다
+- 쓰는 API: `keyword_info` · `intent_finder` · `cluster_finder` · `path_finder` · `serp`
+- `serp` 는 키워드당 30크레딧이고, 호출 시점이 아니라 저장된 스냅샷을 돌려줍니다. 시각은 `collected_at` 으로 확인합니다
 - 호출 1건의 비용은 응답의 `cost_detail.total_cost` 입니다. `used_credits` 는 **당월 누적 사용량**이고 잔여량이 아닙니다
 - 이번 run 이 쓴 크레딧은 run 폴더의 비용 원장을 합한 값입니다
   - 시장 데이터: `tables/11_cost/api_call_log.csv`
   - 트렌드: `cost/API_CALL_LOG.csv`
+  - SERP: `cost/api_call_log.csv`
 - 비용 사례와 수집 범위를 정하는 기준은 [`references/collect-guide.md`](.claude/skills/lm-data-pipeline/references/collect-guide.md)에 있습니다
 
 ## 자가 검증 (크레딧 0 · 네트워크 없음)
@@ -94,7 +106,7 @@ lmdp verify vac --run <run 폴더>                                 # 대상 행 
 python3 .claude/skills/lm-data-pipeline/loader/lmdp.py selftest
 ```
 
-합성 run 으로 두 파이프라인을 로컬에 두 번 싣습니다(두 번째에도 행이 늘지 않아야 합니다). 행 수를 대조하고, Databricks·Snowflake·BigQuery DDL 을 만들어 봅니다.
+합성 run 으로 세 파이프라인을 로컬에 두 번 싣습니다(두 번째에도 행이 늘지 않아야 합니다). 행 수를 대조하고, Databricks·Snowflake·BigQuery DDL 을 만들어 봅니다.
 
 ## 폴더 구조
 
@@ -104,7 +116,7 @@ lm-data-pipeline-starter/
 ├── .claude/skills/lm-data-pipeline/
 │   ├── SKILL.md · references/collect-guide.md
 │   ├── loader/          lmdp.py · design/schema_design.json(.md) · sinks/(local·databricks·snowflake·bigquery)
-│   └── pipelines/       mi/(시장 데이터 엔진 · ref 룰북) · trend/(트렌드 엔진 · ref 룰북 · _templates)
+│   └── pipelines/       mi/(시장 데이터 엔진 · ref 룰북) · trend/(트렌드 엔진 · ref 룰북 · _templates) · serp/(SERP·AI 개요 엔진)
 ├── 00_Context/          about-me.md · .lm-api-key (온보딩 때 생성 · 커밋하지 않음)
 ├── 10_Projects/<프로젝트>/project.toml
 ├── 90_Output/<프로젝트>/<run>/
@@ -126,4 +138,4 @@ lm-data-pipeline-starter/
 - 검색량은 월 단위로 제공되고, 최신 월이 반영되기까지 시차가 있습니다
 
 ---
-v1.0.2 · Ascent AI · 문의: [ListeningMind DaaS](https://www.listeningmind.com/ko/daas?inquiry=open)
+v1.1.0 · Ascent AI · 문의: [ListeningMind DaaS](https://www.listeningmind.com/ko/daas?inquiry=open)
